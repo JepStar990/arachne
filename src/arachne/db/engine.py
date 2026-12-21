@@ -19,8 +19,16 @@ from sqlalchemy.ext.asyncio import (
 def build_engine(database_url: str, *, pool_size: int = 5) -> AsyncEngine:
     if database_url.startswith("sqlite"):
         return create_async_engine(database_url)
+    # The prod Postgres JIT is broken (llvmjit.so cannot load libLLVM-17);
+    # complex plans abort with UndefinedFileError. server_settings applies the
+    # session-scoped workaround to every connection — a persistent config
+    # change needs operator approval and is deliberately NOT made here.
     return create_async_engine(
-        database_url, pool_size=pool_size, max_overflow=10, pool_pre_ping=True
+        database_url,
+        pool_size=pool_size,
+        max_overflow=10,
+        pool_pre_ping=True,
+        connect_args={"server_settings": {"jit": "off"}},
     )
 
 

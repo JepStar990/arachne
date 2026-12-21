@@ -1,0 +1,14 @@
+[Unit]
+Description=Arachne nightly control-plane backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ryomen/arachne
+Environment=PATH=/home/ryomen/.local/bin:/home/ryomen/bin:/usr/local/bin:/usr/bin:/bin
+Environment=ARACHNE_ACCOUNT_URL=<account-url>
+Environment=ARACHNE_TENANT_ID=<tenant-id>
+Environment=ARACHNE_CLIENT_ID=<uploader-client-id>
+Environment=ARACHNE_CERT_PATH=/home/ryomen/certs/arachne-uploader.pem
+Environment=ARACHNE_PG_DUMP_PATH=/home/ryomen/pg/usr/lib/postgresql/16/bin/pg_dump
+Environment=ARACHNE_PG_LIB_PATH=/home/ryomen/pg/usr/lib/x86_64-linux-gnu
+ExecStart=/home/ryomen/.local/bin/uv run arachne backup-db
