@@ -28,3 +28,6 @@ infrastructure/terraform/**/terraform.tfvars
 /data/
 *.db
 *.sqlite*
+
+# Terraform plan artifacts
+tfplan
