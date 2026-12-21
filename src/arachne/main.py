@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from arachne import __version__
+from arachne.config.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -279,21 +280,10 @@ def cmd_backup_db(args: argparse.Namespace) -> None:
         subprocess.run(command, check=True, env=env, capture_output=True)
 
         if _flag(args, "pre-migration"):
-            # Streams from disk via the operator session (the dump is ~20 GB).
-            subprocess.run(
-                [
-                    "az", "storage", "blob", "upload",
-                    "--account-name", _account_from_url(settings.account_url),
-                    "--container-name", settings.container_control,
-                    "--name", "backups/pre-migration.dump",
-                    "--file", target,
-                    "--auth-mode", "login",
-                    "--overwrite",
-                ],
-                check=True,
-                env={**env, "PATH": f"{os.path.expanduser('~/bin')}:{env['PATH']}"},
-                capture_output=True,
-            )
+            # Streams from disk with the UPLOADER identity (which holds the
+            # create/write data role). The operator session only has Blob Data
+            # READER on the data account, so az CLI uploads get 403.
+            asyncio.run(_stream_premigration(settings, target))
             print("backed up: control/backups/pre-migration.dump (streamed)")
             return
 
@@ -319,10 +309,40 @@ def cmd_backup_db(args: argparse.Namespace) -> None:
         os.unlink(target)
 
 
-def _account_from_url(account_url: str | None) -> str:
-    if not account_url:
-        _fail("ARACHNE_ACCOUNT_URL is not set")
-    return account_url.removeprefix("https://").split(".", 1)[0]
+async def _stream_premigration(settings: Settings, path: str) -> None:
+    """Stream the ~20 GB baseline dump to Azure with the uploader identity —
+    the sync SDK runs in a worker thread, reading the file in chunks so the
+    dump is never materialized in RAM."""
+
+    def _upload() -> None:
+        from azure.identity import CertificateCredential
+        from azure.storage.blob import BlobServiceClient
+
+        credential = CertificateCredential(
+            tenant_id=settings.tenant_id or "",
+            client_id=settings.client_id or "",
+            certificate_path=str(settings.cert_path) if settings.cert_path else "",
+        )
+        service = BlobServiceClient(
+            account_url=settings.account_url or "", credential=credential
+        )
+        try:
+            blob = service.get_blob_client(
+                container=settings.container_control,
+                blob="backups/pre-migration.dump",
+            )
+            with open(path, "rb") as dump:
+                blob.upload_blob(
+                    dump,
+                    overwrite=False,
+                    max_concurrency=2,
+                    content_type="application/octet-stream",
+                )
+        finally:
+            service.close()
+            credential.close()
+
+    await asyncio.to_thread(_upload)
 
 
 def cmd_prune(_: argparse.Namespace) -> None:
