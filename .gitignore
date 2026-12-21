@@ -21,6 +21,7 @@ certs/
 *.tfstate.*
 .terraform/
 *.auto.tfvars
+infrastructure/terraform/**/terraform.tfvars
 !infrastructure/terraform/**/*.tfvars.example
 
 # Local data

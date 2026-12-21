@@ -1,0 +1,51 @@
+name: heartbeat-check
+
+# Independent, storage-side detection of local-server outages (ADR-009):
+# the uploader writes control/heartbeat/<hostname>.json every 5 minutes; this
+# job fails loudly when the heartbeat goes stale. Runs from GitHub, so it
+# keeps watching even while the local server is down.
+
+on:
+  schedule:
+    - cron: "13 * * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check heartbeat freshness
+        shell: bash
+        env:
+          AZURE_STORAGE_ACCOUNT: ${{ secrets.DATA_ACCOUNT_NAME }}
+        run: |
+          set -euo pipefail
+          # Latest heartbeat blob's last-modified must be within 15 minutes.
+          now=$(date -u +%s)
+          modified=$(az storage blob list \
+            --container-name control \
+            --prefix heartbeat/ \
+            --auth-mode login \
+            --query "max_by([].properties.lastModified, &properties.lastModified)" \
+            -o tsv 2>/dev/null | head -c 20 || true)
+          if [ -z "$modified" ]; then
+            echo "::error::No heartbeat blobs found in control/heartbeat/"
+            exit 1
+          fi
+          modified_epoch=$(date -u -d "$modified" +%s)
+          age=$((now - modified_epoch))
+          echo "heartbeat age: ${age}s"
+          if [ "$age" -gt 900 ]; then
+            echo "::error::Heartbeat stale (${age}s > 900s) — local server may be down"
+            exit 1
+          fi

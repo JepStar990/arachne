@@ -1,0 +1,80 @@
+name: terraform-plan
+
+on:
+  pull_request:
+    paths:
+      - "infrastructure/terraform/**"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_control_resource_group: ${{ vars.TF_CONTROL_RG }}
+      TF_VAR_control_account_name: ${{ vars.TF_CONTROL_ACCOUNT }}
+      TF_VAR_data_account_name: ${{ vars.TF_DATA_ACCOUNT }}
+      TF_VAR_uploader_principal_id: ${{ vars.TF_UPLOADER_PRINCIPAL }}
+      TF_VAR_github_principal_id: ${{ vars.TF_GITHUB_PRINCIPAL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.12.0"
+
+      - name: OIDC token
+        run: echo "ARM_OIDC_TOKEN=$ACTIONS_ID_TOKEN_REQUEST_TOKEN" >> "$GITHUB_ENV"
+
+      - name: Init (remote state in the control account)
+        working-directory: infrastructure/terraform/environments/prod
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${{ vars.TF_CONTROL_RG }}" \
+            -backend-config="storage_account_name=${{ vars.TF_CONTROL_ACCOUNT }}" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=prod.tfstate"
+
+      - name: Validate
+        working-directory: infrastructure/terraform/environments/prod
+        run: terraform validate
+
+      - name: Format check
+        run: terraform fmt -check -recursive infrastructure/terraform
+
+      - name: Plan
+        working-directory: infrastructure/terraform/environments/prod
+        run: |
+          terraform plan -out=tfplan -input=false -no-color
+          terraform show -json tfplan > tfplan.json
+
+      - name: Fail on data-account destroy
+        working-directory: infrastructure/terraform/environments/prod
+        run: |
+          if python3 -c '
+          import json
+          plan = json.load(open("tfplan.json"))
+          for rc in plan.get("resource_changes", []):
+              if ("module.storage.azurerm_storage_account.data" in rc["address"]
+                      and "delete" in rc.get("change", {}).get("actions", [])):
+                  raise SystemExit(1)
+          '; then
+            echo "plan does not destroy the data account"
+          else
+            echo "::error::Plan attempts to DESTROY the never-delete data account — rejected"
+            exit 1
+          fi
+
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: infrastructure/terraform/environments/prod/tfplan
+          retention-days: 7

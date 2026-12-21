@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (gitignored) and fill in from the bootstrap
+# runbook. Never commit real values.
+
+subscription_id = "00000000-0000-0000-0000-000000000000"
+tenant_id       = "00000000-0000-0000-0000-000000000000"
+client_id       = "00000000-0000-0000-0000-000000000000"
+cert_path       = "/home/ryomen/certs/arachne-uploader.pem"
+location        = "westeurope"
+name_suffix     = "<4-char suffix>"
