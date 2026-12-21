@@ -9,7 +9,7 @@ The raw archive needs durable storage for ~20 GB today (277k gzip-compressed raw
 
 ## Decision
 
-Use **Azure Data Lake Storage Gen2** (hierarchical namespace enabled) in West Europe, LRS, as the sole archive tier.
+Use **Azure Data Lake Storage Gen2** (hierarchical namespace enabled) in **North Europe**, LRS, as the sole archive tier. (West Europe was the original choice but is not accepting new storage customers on this subscription — region eligibility was the deciding constraint, not cost.)
 
 Why Gen2 over plain Blob: hierarchical namespace gives filesystem semantics and directory-level access control, which future analytics consumers (Spark/Fabric/Databricks) require, and it **cannot be enabled later** — the decision is irreversible, so it must be made now. The cost is identical to plain Blob Storage for our access pattern (object PUT/GET via the Blob API, which works on HNS accounts).
 

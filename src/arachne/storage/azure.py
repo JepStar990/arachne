@@ -35,6 +35,7 @@ AZURITE_API_VERSION = "2024-08-04"
 class BlobStorageClient:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        self._credential: CertificateCredential | None = None
         if settings.azurite_connection_string:
             self._service: BlobServiceClient = BlobServiceClient.from_connection_string(
                 settings.azurite_connection_string,
@@ -51,6 +52,7 @@ class BlobStorageClient:
                 client_id=settings.client_id,
                 certificate_path=str(settings.cert_path),
             )
+            self._credential = credential
             self._service = BlobServiceClient(
                 account_url=settings.account_url, credential=credential
             )
@@ -67,7 +69,13 @@ class BlobStorageClient:
         return self._service.get_blob_client(container=container, blob=path)
 
     async def check_auth(self) -> None:
-        await self._container(self._settings.container_raw).get_container_properties()
+        # Data-plane ping: list one entry of the raw container. Container
+        # properties are management-plane and deliberately not in the
+        # uploader's custom role (ADR-006).
+        async for _ in self._container(self._settings.container_raw).list_blobs(
+            results_per_page=1
+        ):
+            break
 
     async def create_blob(
         self,
@@ -144,3 +152,5 @@ class BlobStorageClient:
 
     async def close(self) -> None:
         await self._service.close()
+        if self._credential is not None:
+            await self._credential.close()

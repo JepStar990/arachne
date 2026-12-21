@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored) and fill in from the bootstrap
+# runbook. Never commit real values.
+
+subscription_id        = "00000000-0000-0000-0000-000000000000"
+control_resource_group = "rg-arachne-control"
+control_account_name   = "arachnectl<YOUR_SUFFIX>"
+location               = "westeurope"
+data_account_name      = "arachnedata<YOUR_SUFFIX>"
+uploader_principal_id  = "00000000-0000-0000-0000-000000000000"
+github_principal_id    = "00000000-0000-0000-0000-000000000000"

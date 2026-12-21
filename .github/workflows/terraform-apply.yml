@@ -1,0 +1,51 @@
+name: terraform-apply
+
+# The Phase 5 cost gate: apply is workflow_dispatch ONLY (private-repo Free
+# plan has no environment approval gates; manual dispatch + plan-on-PR is the
+# approval mechanism). Do not add push/PR triggers here.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    env:
+      # Same rule as terraform-plan: no ARM_* env vars — the CLI session is
+      # the only authorizer (see the comment there).
+      TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_control_resource_group: ${{ vars.TF_CONTROL_RG }}
+      TF_VAR_control_account_name: ${{ vars.TF_CONTROL_ACCOUNT }}
+      TF_VAR_data_account_name: ${{ vars.TF_DATA_ACCOUNT }}
+      TF_VAR_location: ${{ vars.TF_LOCATION }}
+      TF_VAR_uploader_principal_id: ${{ vars.TF_UPLOADER_PRINCIPAL }}
+      TF_VAR_github_principal_id: ${{ vars.TF_GITHUB_PRINCIPAL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.12.0"
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Init
+        working-directory: infrastructure/terraform/environments/prod
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${{ vars.TF_CONTROL_RG }}" \
+            -backend-config="storage_account_name=${{ vars.TF_CONTROL_ACCOUNT }}" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=prod.tfstate"
+
+      - name: Apply
+        working-directory: infrastructure/terraform/environments/prod
+        run: terraform apply -input=false -auto-approve -no-color
