@@ -13,10 +13,11 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     env:
-      ARM_USE_OIDC: "true"
-      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # The backend (use_azuread_auth) and provider (use_cli) both use the
+      # az CLI session that azure/login establishes. Setting ARM_* env vars
+      # here would make the backend attempt a raw client-assertion with the
+      # GitHub OIDC token, which Entra rejects — so they are deliberately
+      # NOT set.
       TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TF_VAR_control_resource_group: ${{ vars.TF_CONTROL_RG }}
       TF_VAR_control_account_name: ${{ vars.TF_CONTROL_ACCOUNT }}
@@ -35,9 +36,6 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: OIDC token
-        run: echo "ARM_OIDC_TOKEN=$ACTIONS_ID_TOKEN_REQUEST_TOKEN" >> "$GITHUB_ENV"
 
       - name: Init (remote state in the control account)
         working-directory: infrastructure/terraform/environments/prod
