@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/JepStar990/arachne/contracts/metadata.schema.json",
+  "title": "ArachneRecoveryMetadata",
+  "description": "The recovery metadata contract carried by every raw blob (ADR-013). This is the reconstruction backbone: the ingestion catalogue must be rebuildable from these fields alone, without PostgreSQL, the manifest writer, or the scraper checkout.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "metadata_version",
+    "record_id",
+    "raw_pages_id",
+    "idempotency_key",
+    "source",
+    "entity",
+    "source_url",
+    "captured_at",
+    "payload_sha256",
+    "body_size",
+    "compression",
+    "verified"
+  ],
+  "properties": {
+    "metadata_version": { "type": "string", "const": "1" },
+    "record_id": { "type": "string", "format": "uuid" },
+    "raw_pages_id": { "type": "string", "pattern": "^[0-9]+$" },
+    "idempotency_key": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "upload_run_id": { "type": "string", "format": "uuid" },
+    "source": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "entity": { "type": "string", "enum": ["html", "json", "feed", "xml", "other"] },
+    "source_url": { "type": "string", "minLength": 1, "maxLength": 2048 },
+    "captured_at": { "type": "string", "format": "date-time" },
+    "created_at_db": { "type": "string", "format": "date-time" },
+    "payload_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "body_size": { "type": "string", "pattern": "^[0-9]+$" },
+    "blob_size": { "type": "string", "pattern": "^[0-9]+$" },
+    "content_type": { "type": "string", "maxLength": 128 },
+    "compression": { "type": "string", "const": "gzip" },
+    "scraper_version": {
+      "type": "string",
+      "description": "Confirmed capture provenance only; 'unverified' when the scraper did not emit it (ADR-011)."
+    },
+    "uploader_version": { "type": "string" },
+    "schema_version": { "type": "string" },
+    "verified": { "type": "string", "enum": ["true", "false"] }
+  }
+}
