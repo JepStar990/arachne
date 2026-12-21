@@ -21,6 +21,7 @@ jobs:
       TF_VAR_control_resource_group: ${{ vars.TF_CONTROL_RG }}
       TF_VAR_control_account_name: ${{ vars.TF_CONTROL_ACCOUNT }}
       TF_VAR_data_account_name: ${{ vars.TF_DATA_ACCOUNT }}
+      TF_VAR_location: ${{ vars.TF_LOCATION }}
       TF_VAR_uploader_principal_id: ${{ vars.TF_UPLOADER_PRINCIPAL }}
       TF_VAR_github_principal_id: ${{ vars.TF_GITHUB_PRINCIPAL }}
     steps:
