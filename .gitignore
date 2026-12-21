@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+uv.lock
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Secrets and identity material — never commit
+.env
+certs/
+*.pem
+*.pfx
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+*.auto.tfvars
+!infrastructure/terraform/**/*.tfvars.example
+
+# Local data
+/data/
+*.db
+*.sqlite*
