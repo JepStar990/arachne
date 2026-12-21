@@ -9,7 +9,7 @@ Redundancy options trade cost against failure domains. The requirement is zero d
 
 ## Decision
 
-**Locally redundant storage (LRS)** in West Europe — three synchronous copies within one datacenter, 11-nines durability.
+**Locally redundant storage (LRS)** in North Europe (ADR-001: West Europe was region-ineligible for this subscription) — three synchronous copies within one datacenter, 11-nines durability.
 
 What this buys: survival of disk, node and rack failures; protection against the local machine's death; independence from the single local disk.
 

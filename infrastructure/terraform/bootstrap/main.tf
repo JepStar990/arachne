@@ -33,7 +33,12 @@ variable "client_id" {
 }
 
 variable "cert_path" {
-  description = "Local path to the uploader identity's PEM (0600)"
+  description = "Local path to the uploader identity's PKCS#12 bundle (0600; azurerm requires pfx, not pem)"
+  type        = string
+}
+
+variable "cert_password" {
+  description = "Password of the PKCS#12 bundle"
   type        = string
 }
 
@@ -50,22 +55,25 @@ variable "name_suffix" {
 
 provider "azurerm" {
   features {}
-  storage_use_azuread     = true # shared keys are disabled on our accounts
-  subscription_id         = var.subscription_id
-  tenant_id               = var.tenant_id
-  client_id               = var.client_id
-  client_certificate_path = var.cert_path
+  storage_use_azuread         = true # shared keys are disabled on our accounts
+  skip_provider_registration  = true # providers pre-registered by the operator
+  subscription_id             = var.subscription_id
+  tenant_id                   = var.tenant_id
+  client_id                   = var.client_id
+  client_certificate_path     = var.cert_path
+  client_certificate_password = var.cert_password
 }
 
-resource "azurerm_resource_group" "control" {
-  name     = "rg-arachne-control"
-  location = var.location
+# The control RG is pre-created by the operator (az group create) so the
+# bootstrap identity never needs subscription-wide rights.
+data "azurerm_resource_group" "control" {
+  name = "rg-arachne-control"
 }
 
 resource "azurerm_storage_account" "control" {
   name                            = "arachnectl${var.name_suffix}"
-  resource_group_name             = azurerm_resource_group.control.name
-  location                        = azurerm_resource_group.control.location
+  resource_group_name             = data.azurerm_resource_group.control.name
+  location                        = var.location
   account_tier                    = "Standard"
   account_replication_type        = "LRS"
   account_kind                    = "StorageV2"
@@ -81,7 +89,7 @@ resource "azurerm_storage_container" "tfstate" {
 }
 
 output "control_resource_group" {
-  value = azurerm_resource_group.control.name
+  value = data.azurerm_resource_group.control.name
 }
 
 output "control_account_name" {

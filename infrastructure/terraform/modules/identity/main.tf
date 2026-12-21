@@ -12,10 +12,6 @@ variable "data_account_id" {
   type = string
 }
 
-variable "control_account_id" {
-  type = string
-}
-
 variable "uploader_principal_id" {
   description = "Object id of the arachne-uploader-local app registration"
   type        = string
@@ -44,7 +40,6 @@ resource "azurerm_role_definition" "blob_create_read_no_delete" {
       "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/move/action",
       "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/tags/read",
       "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/tags/write",
-      "Microsoft.Storage/storageAccounts/blobServices/containers/read",
     ]
 
     not_data_actions = [
@@ -68,9 +63,7 @@ resource "azurerm_role_assignment" "github_data_reader" {
   principal_id         = var.github_principal_id
 }
 
-# GitHub Actions: terraform state on the control account.
-resource "azurerm_role_assignment" "github_control_state" {
-  scope                = var.control_account_id
-  role_definition_name = "Storage Blob Data Contributor"
-  principal_id         = var.github_principal_id
-}
+# Note: the GitHub principal's Storage Blob Data Contributor on the CONTROL
+# account (terraform state) is granted out-of-band via az CLI during
+# bootstrap — terraform cannot create its own state access before the first
+# init, which is the chicken-and-egg that rule exists to break.

@@ -14,7 +14,9 @@ terraform {
     }
   }
 
-  backend "azurerm" {}
+  backend "azurerm" {
+    use_azuread_auth = true # control account has shared keys disabled
+  }
 }
 
 variable "subscription_id" {
@@ -51,23 +53,26 @@ variable "github_principal_id" {
 
 provider "azurerm" {
   features {}
-  storage_use_azuread = true # shared keys are disabled on our accounts
-  subscription_id     = var.subscription_id
-  # Authentication via environment (ARM_*) set by azure/login OIDC in CI or
-  # ARM_CLIENT_CERTIFICATE_PATH locally — never hard-coded in this repo.
+  storage_use_azuread        = true # shared keys are disabled on our accounts
+  skip_provider_registration = true # providers pre-registered by the operator
+  subscription_id            = var.subscription_id
+  # Local applies use the operator's az CLI session; CI uses azure/login's
+  # session. Either way: no keys, least-privilege SPs only.
+  use_cli = true
 }
 
-resource "azurerm_resource_group" "data" {
-  name     = "rg-arachne-data"
-  location = var.location
+# The data RG is pre-created by the operator (az group create) so CI never
+# needs subscription-wide rights.
+data "azurerm_resource_group" "data" {
+  name = "rg-arachne-data"
 }
 
 module "storage" {
   source = "../../modules/storage"
 
   name                = var.data_account_name
-  resource_group_name = azurerm_resource_group.data.name
-  location            = azurerm_resource_group.data.location
+  resource_group_name = data.azurerm_resource_group.data.name
+  location            = var.location
 }
 
 module "lifecycle" {
@@ -85,7 +90,6 @@ module "identity" {
   source = "../../modules/identity"
 
   data_account_id       = module.storage.account_id
-  control_account_id    = data.azurerm_storage_account.control.id
   uploader_principal_id = var.uploader_principal_id
   github_principal_id   = var.github_principal_id
 }
