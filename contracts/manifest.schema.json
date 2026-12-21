@@ -5,11 +5,12 @@
   "description": "One line of an active or compacted manifest (ADR-005). A superset of the recovery metadata: adds the storage location and ingestion completion facts. Manifests are derived indexes — the database and blob metadata are the authorities.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["metadata_version", "record_id", "raw_pages_id", "idempotency_key", "source", "entity", "source_url", "captured_at", "payload_sha256", "body_size", "compression", "verified", "storage_path"],
+  "required": ["metadata_version", "record_id", "raw_pages_id", "revision", "idempotency_key", "source", "entity", "source_url", "captured_at", "payload_sha256", "body_size", "compression", "verified", "storage_path"],
   "properties": {
     "metadata_version": { "type": "string", "const": "1" },
     "record_id": { "type": "string", "format": "uuid" },
     "raw_pages_id": { "type": "string", "pattern": "^[0-9]+$" },
+    "revision": { "type": "string", "pattern": "^[0-9]+$" },
     "idempotency_key": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "upload_run_id": { "type": "string", "format": "uuid" },
     "source": { "type": "string", "minLength": 1, "maxLength": 64 },

@@ -150,6 +150,13 @@ async def process_record(
     """Drive one outbox row through the verify-upload-verify-commit chain."""
     raw = await _fetch_raw_page(session, row.raw_pages_id)
     if raw is None:
+        if row.storage_path:
+            # DR path (ADR-009): the archive is self-certifying — the local
+            # raw page is gone, but the row carries the hash and size and the
+            # blob carries the metadata. Verify the existing object directly.
+            return await _verify_existing_and_commit(
+                session, storage, settings, row, owner, row.storage_path, pre_md5=None
+            )
         await mark_failed(session, row_id=row.id, owner=owner, error="raw_pages row missing")
         return "failed"
     body, content_hash, body_size, content_type = raw
@@ -182,6 +189,7 @@ async def process_record(
     metadata = build_blob_metadata(
         record_id=row.id,
         raw_pages_id=row.raw_pages_id,
+        revision=row.revision,
         idempotency_key=row.idempotency_key,
         source=row.source,
         entity=entity,
@@ -228,19 +236,40 @@ async def process_record(
     ):
         return "lost_lease"
 
-    # 4. Read-back verify — the COMMITTED gate (ADR-007).
+    return await _verify_existing_and_commit(
+        session, storage, settings, row, owner, path,
+        pre_md5=pre.md5, blob_size=blob_size, entity=entity,
+    )
+
+
+async def _verify_existing_and_commit(
+    session: AsyncSession,
+    storage: StorageClient,
+    settings: Settings,
+    row: IngestionOutboxRow,
+    owner: str,
+    path: str,
+    *,
+    pre_md5: str | None,
+    blob_size: int | None = None,
+    entity: str | None = None,
+) -> str:
+    """Steps 4-5 of ADR-007, shared by the normal and the DR paths: read-back
+    verify the object at ``path``, flip verified=true, then commit. With no
+    local bytes (DR), md5 transport comparison is skipped; sha256 + length
+    still fully certify the payload."""
     try:
         verify = await verify_gzip_stream(
             storage.download_blob(settings.container_raw, path),
-            expected_sha256=content_hash,
-            expected_size=body_size,
+            expected_sha256=row.payload_sha256,
+            expected_size=row.body_size,
         )
     except Exception as exc:
         return await _retry_or_fail(session, row, owner, settings, f"read-back failed: {exc}")
 
-    if not verify.ok or verify.md5 != pre.md5:
+    if not verify.ok or (pre_md5 is not None and verify.md5 != pre_md5):
         reason = verify.failure or (
-            f"transport integrity: md5 {verify.md5} != pre-upload md5 {pre.md5}"
+            f"transport integrity: md5 {verify.md5} != pre-upload md5 {pre_md5}"
         )
         await _write_diagnostic(
             storage,
@@ -251,9 +280,9 @@ async def process_record(
             reason=reason,
             details={
                 "stage": "read_back",
-                "expected_sha256": content_hash,
+                "expected_sha256": row.payload_sha256,
                 "actual_sha256": verify.sha256,
-                "expected_size": body_size,
+                "expected_size": row.body_size,
                 "actual_size": verify.size,
                 "storage_path": path,
             },
@@ -261,20 +290,25 @@ async def process_record(
         await mark_quarantined(session, row_id=row.id, owner=owner, error=reason)
         return "quarantined"
 
+    if blob_size is None:
+        props = await storage.get_properties(settings.container_raw, path)
+        blob_size = props.size
+
     # 5. verified=true metadata BEFORE the DB commit (two-phase flag, ADR-007).
     verified_metadata = build_blob_metadata(
         record_id=row.id,
         raw_pages_id=row.raw_pages_id,
+        revision=row.revision,
         idempotency_key=row.idempotency_key,
         source=row.source,
-        entity=entity,
+        entity=entity or row.entity or "other",
         source_url=row.source_url,
         captured_at=row.captured_at,
         created_at_db=row.created_at,
-        payload_sha256=content_hash,
-        body_size=body_size,
-        content_type=content_type,
-        upload_run_id=upload_run_id,
+        payload_sha256=row.payload_sha256,
+        body_size=row.body_size,
+        content_type=row.content_type,
+        upload_run_id=row.upload_run_id,
         uploader_version=ARACHNE_VERSION,
         schema_version=MANIFEST_SCHEMA_VERSION,
         verified=True,

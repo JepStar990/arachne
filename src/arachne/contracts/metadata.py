@@ -28,6 +28,7 @@ _KNOWN_KEYS = {
     "metadata_version",
     "record_id",
     "raw_pages_id",
+    "revision",
     "idempotency_key",
     "upload_run_id",
     "source",
@@ -55,6 +56,7 @@ class RecoveryMetadata(BaseModel):
     metadata_version: str = Field(default=METADATA_VERSION)
     record_id: UUID
     raw_pages_id: int
+    revision: int = Field(ge=0)
     idempotency_key: str = Field(pattern=r"^[0-9a-f]{64}$")
     upload_run_id: UUID | None = None
     source: str = Field(min_length=1, max_length=64)
@@ -78,6 +80,7 @@ class RecoveryMetadata(BaseModel):
             "metadata_version": self.metadata_version,
             "record_id": str(self.record_id),
             "raw_pages_id": str(self.raw_pages_id),
+            "revision": str(self.revision),
             "idempotency_key": self.idempotency_key,
             "upload_run_id": str(self.upload_run_id) if self.upload_run_id else None,
             "source": self.source,
@@ -136,6 +139,9 @@ def parse_blob_metadata(raw: dict[str, str]) -> MetadataParseResult:
         if key == "raw_pages_id" and not value.isdigit():
             issues.append(f"raw_pages_id not an integer: {value!r}")
             continue
+        if key == "revision" and not value.isdigit():
+            issues.append(f"revision not an integer: {value!r}")
+            continue
         if key == "body_size" and not value.isdigit():
             issues.append(f"body_size not an integer: {value!r}")
             continue
@@ -157,6 +163,7 @@ def parse_blob_metadata(raw: dict[str, str]) -> MetadataParseResult:
             {
                 **coerced,
                 "raw_pages_id": int(coerced["raw_pages_id"]),
+                "revision": int(coerced["revision"]),
                 "body_size": int(coerced["body_size"]),
                 "blob_size": int(coerced["blob_size"]) if "blob_size" in coerced else None,
                 "verified": coerced["verified"] == "true",
@@ -187,6 +194,7 @@ def build_blob_metadata(
     *,
     record_id: UUID,
     raw_pages_id: int,
+    revision: int,
     idempotency_key: str,
     source: str,
     entity: str,
@@ -208,6 +216,7 @@ def build_blob_metadata(
     return RecoveryMetadata(
         record_id=record_id,
         raw_pages_id=raw_pages_id,
+        revision=revision,
         idempotency_key=idempotency_key,
         upload_run_id=upload_run_id,
         source=source,
