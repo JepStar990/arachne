@@ -219,6 +219,23 @@ async def test_rebuild_twice_inserts_once(
     assert second["inserted"] == 0  # resume without duplicate logical records
 
 
+# ---------------------------------------------------------------- hdi folders
+
+
+async def test_reconstruction_skips_hdi_isfolder_markers(
+    session_factory: async_sessionmaker, fake_storage: FakeStorageClient
+) -> None:
+    """ADLS Gen2 creates hdi_isfolder marker blobs for directories; they are
+    namespace plumbing and must never pollute the catalogue (found live during
+    the first reconciliation)."""
+    await fake_storage.create_blob(
+        "raw", "raw/source=x/", b"", metadata={"hdi_isfolder": "true"}
+    )
+    report = await reconstruct(fake_storage, "raw")
+    assert report.summarize()["blobs"] == 0
+    assert report.summarize()["incomplete_flagged"] == 0
+
+
 # ---------------------------------------------------------------- 5. metadata fuzzing
 
 
