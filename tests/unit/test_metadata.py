@@ -16,6 +16,7 @@ def _metadata(*, verified: bool) -> dict[str, str]:
     return build_blob_metadata(
         record_id=uuid4(),
         raw_pages_id=7,
+        revision=0,
         idempotency_key=hashlib.sha256(b"x").hexdigest(),
         source="test-site",
         entity="html",
@@ -42,6 +43,7 @@ def test_round_trip() -> None:
         assert parsed.record.verified is verified
         assert parsed.record.scraper_version is None  # unverified sentinel
         assert parsed.record.raw_pages_id == 7
+        assert parsed.record.revision == 0
         assert parsed.record.body_size == 4
 
 
@@ -70,6 +72,12 @@ def test_malformed_values_flagged() -> None:
     parsed = parse_blob_metadata(raw)
     assert not parsed.complete
     assert any("body_size" in issue for issue in parsed.issues)
+
+    raw = _metadata(verified=True)
+    raw["revision"] = "NaN"
+    parsed = parse_blob_metadata(raw)
+    assert not parsed.complete
+    assert any("revision" in issue for issue in parsed.issues)
 
     raw = _metadata(verified=True)
     raw["verified"] = "maybe"

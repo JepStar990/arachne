@@ -166,35 +166,65 @@ def cmd_check_auth(_: argparse.Namespace) -> None:
 
 
 def cmd_reconcile(args: argparse.Namespace) -> None:
-    """Phase 2 skeleton: the complete anti-join count and enqueue drift.
-
-    The full blob-vs-outbox and orphan scans land in Phase 3.
-    """
-    from sqlalchemy import text
-
+    """Full reconciliation: anti-join, DB-first blob checks, blob-first
+    orphan scan (Phase 3)."""
     from arachne.config.settings import Settings
     from arachne.db import build_engine, build_session_factory
-    from arachne.outbox import enqueue_missing
+    from arachne.recovery.reconcile import run_reconcile
+    from arachne.storage.azure import BlobStorageClient
 
     settings = Settings()
     engine = build_engine(settings.database_url)
 
     async def run() -> None:
+        storage = BlobStorageClient(settings)
         try:
-            async with build_session_factory(engine)() as session:
-                missing = (
-                    await session.execute(
-                        text(
-                            "SELECT count(*) FROM raw_pages rp WHERE NOT EXISTS ("
-                            "SELECT 1 FROM ingestion_outbox o WHERE o.raw_pages_id = rp.id)"
-                        )
-                    )
-                ).scalar_one()
-                print(f"raw_pages without any outbox row: {missing}")
-                if missing and not _flag(args, "no-enqueue"):
-                    enqueued = await enqueue_missing(session)
-                    print(f"enqueued: {enqueued}")
+            report = await run_reconcile(
+                build_session_factory(engine),
+                storage,
+                settings.container_raw,
+                enqueue=not _flag(args, "no-enqueue"),
+                rebuild=_flag(args, "rebuild"),
+            )
+            print(f"raw_pages without any outbox row: {report.missing_outbox_rows}")
+            print(f"enqueued: {report.enqueued}")
+            print(f"committed rows checked: {report.committed_rows_checked}")
+            print(f"committed blobs MISSING from archive: {len(report.committed_blobs_missing)}")
+            for path in report.committed_blobs_missing:
+                print(f"  MISSING: {path}")
+            print(f"archive objects checked: {report.archive_objects_checked}")
+            print(f"archive rows missing from outbox: {report.archive_rows_missing}")
+            print(f"rebuilt: {report.rebuilt}")
+            print(f"metadata: {report.metadata_summary}")
         finally:
+            await storage.close()
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def cmd_rebuild(_: argparse.Namespace) -> None:
+    """DR runbook entry point: reconstruct the catalogue from blob metadata
+    alone and rebuild the outbox (ADR-009)."""
+    from arachne.config.settings import Settings
+    from arachne.db import build_engine, build_session_factory
+    from arachne.recovery.catalogue import reconstruct
+    from arachne.recovery.rebuild import rebuild_outbox
+    from arachne.storage.azure import BlobStorageClient
+
+    settings = Settings()
+    engine = build_engine(settings.database_url)
+
+    async def run() -> None:
+        storage = BlobStorageClient(settings)
+        try:
+            report = await reconstruct(storage, settings.container_raw)
+            print(f"reconstruction: {report.summarize()}")
+            async with build_session_factory(engine)() as session:
+                rebuilt = await rebuild_outbox(session, report)
+            print(f"rebuilt: {rebuilt}")
+        finally:
+            await storage.close()
             await engine.dispose()
 
     asyncio.run(run())
@@ -249,9 +279,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser("check-auth", help="acquire an Azure token and ping storage")
     p_check.set_defaults(func=cmd_check_auth)
 
-    p_reconcile = sub.add_parser("reconcile", help="anti-join reconciliation (Phase 2 scope)")
-    p_reconcile.add_argument("--no-enqueue", action="store_true", help="report only")
+    p_reconcile = sub.add_parser(
+        "reconcile", help="full reconciliation: anti-join, DB-first, blob-first scans"
+    )
+    p_reconcile.add_argument("--no-enqueue", action="store_true", help="report only, never insert")
+    p_reconcile.add_argument(
+        "--rebuild", action="store_true", help="rebuild missing outbox rows from the archive"
+    )
     p_reconcile.set_defaults(func=cmd_reconcile)
+
+    p_rebuild = sub.add_parser(
+        "rebuild", help="DR runbook: reconstruct the outbox from blob metadata alone"
+    )
+    p_rebuild.set_defaults(func=cmd_rebuild)
 
     p_compact = sub.add_parser(
         "compact-manifests", help="close active manifests into compacted block blobs"
