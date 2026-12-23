@@ -1,0 +1,12 @@
+[Unit]
+Description=Arachne daily reconciliation
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ryomen/arachne
+Environment=PATH=/home/ryomen/.local/bin:/home/ryomen/bin:/usr/local/bin:/usr/bin:/bin
+Environment=ARACHNE_ACCOUNT_URL=<account-url>
+Environment=ARACHNE_TENANT_ID=<tenant-id>
+Environment=ARACHNE_CLIENT_ID=<uploader-client-id>
+Environment=ARACHNE_CERT_PATH=/home/ryomen/certs/arachne-uploader.pem
+ExecStart=/home/ryomen/.local/bin/uv run arachne reconcile --rebuild

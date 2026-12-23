@@ -1,91 +1,132 @@
-# Runbook: Bootstrap (portal + local terraform, ADR-006)
+# Runbook: Bootstrap (az CLI, ADR-006)
 
-One manual session breaks the chicken-and-egg (identities need a tenant;
-terraform needs an identity). Everything after this is CI.
+One authenticated session breaks the chicken-and-egg (identities need a
+tenant; terraform needs an identity). This runbook reflects the DEPLOYED
+flow: az CLI (device-code) instead of portal clicks, North Europe instead of
+West Europe (region eligibility, ADR-001).
 
 ## 0. Prerequisites
 
 - An Azure subscription and an Entra tenant (a personal Microsoft account
   needs a free tenant created first — this blocks everything if missing).
-- `terraform` binary on the operator machine (`~/.local/bin/terraform`).
-- A short unique suffix, e.g. `z3x9`, used in both storage account names.
+- az CLI (user-level `~/bin/az` wrapper on this box) and terraform
+  (`~/.local/bin/terraform`).
+- A short unique suffix, e.g. `a6k2`, for both storage account names.
 
-## 1. Generate the uploader certificate (local)
+## 1. Authenticate
+
+```bash
+~/bin/az login --use-device-code   # operator approves at login.microsoft.com/device
+~/bin/az account show -o tsv --query "[name,id,tenantId]"
+```
+
+## 2. Generate the uploader certificate (local)
 
 ```bash
 mkdir -p ~/certs && chmod 700 ~/certs
-openssl req -x509 -newkey rsa:2048 -keyout ~/certs/arachne-uploader.pem \
+openssl req -x509 -newkey rsa:2048 -keyout ~/certs/arachne-uploader-key.pem \
   -out ~/certs/arachne-uploader.cer -days 730 -nodes \
   -subj "/CN=arachne-uploader-local"
-chmod 600 ~/certs/arachne-uploader.pem
+# azure-identity wants cert+key in ONE pem; azurerm wants a pfx:
+cat ~/certs/arachne-uploader.cer ~/certs/arachne-uploader-key.pem > ~/certs/arachne-uploader.pem
+openssl pkcs12 -export -out ~/certs/arachne-uploader.pfx \
+  -inkey ~/certs/arachne-uploader-key.pem -in ~/certs/arachne-uploader.cer \
+  -passout pass:arachne-local -name arachne-uploader-local
+chmod 600 ~/certs/*
 ```
 
-## 2. Portal: app registrations
+## 3. Resource groups (operator session — keeps SPs RG-scoped)
 
-**arachne-uploader-local** — Entra → App registrations → New registration:
-- Name: `arachne-uploader-local`
-- Supported account types: Accounts in this organizational directory only
-- Certificates & secrets → Certificates → Upload certificate →
-  `~/certs/arachne-uploader.cer`
-- Note the Application (client) ID and the Object ID (under Managed
-  application in local directory).
+```bash
+az group create -n rg-arachne-control -l northeurope
+az group create -n rg-arachne-data    -l northeurope
+az provider register -n Microsoft.Storage --wait
+az provider register -n Microsoft.Authorization --wait
+```
 
-**arachne-github-actions** — New registration, same tenant:
-- Name: `arachne-github-actions`
-- Certificates & secrets → Federated credentials → Add credential:
-  - Scenario: GitHub Actions deploying Azure resources
-  - Organization: `JepStar990`, Repository: `arachne`, Entity type: Branch,
-    Branch: `main`
-  - Issuer is pre-filled: `https://token.actions.githubusercontent.com`
-- Note the Application (client) ID and the Object ID.
+## 4. App registrations + credentials (az CLI)
 
-The federated subject string is `repo:JepStar990/arachne:ref:refs/heads/main` —
-it must match EXACTLY; renames break auth silently.
+```bash
+UP_APP=$(az ad app create --display-name arachne-uploader-local \
+  --sign-in-audience AzureADMyOrg -o tsv --query appId)
+az ad sp create --id $UP_APP -o tsv --query id   # note the object id
 
-## 3. Portal: resource group + role assignments
+# Register the certificate (az's --cert wants base64 DER, not a pem path —
+# the known "Incorrect padding" bug):
+python3 - <<'EOF'
+import base64
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
+cert = x509.load_pem_x509_certificate(open("/home/ryomen/certs/arachne-uploader.cer","rb").read())
+open("/tmp/arachne-uploader.b64","w").write(base64.standard_b64encode(cert.public_bytes(Encoding.DER)).decode())
+EOF
+az ad app credential reset --id $UP_APP --cert @/tmp/arachne-uploader.b64
 
-- Resource groups → Create: `rg-arachne-control`, West Europe.
-- On `rg-arachne-control` → Access control (IAM) → Add role assignment:
-  - `arachne-uploader-local`: **Contributor** (temporary — needed only for
-    the local bootstrap apply; remove after state migration).
-  - `arachne-github-actions`: **Contributor** (terraform plan/apply).
-- ~5 minutes of RBAC propagation delay — expect and wait for it.
+GH_APP=$(az ad app create --display-name arachne-github-actions \
+  --sign-in-audience AzureADMyOrg -o tsv --query appId)
+az ad sp create --id $GH_APP -o tsv --query id   # note the object id
 
-## 4. Local bootstrap apply
+# Federated credentials — private repos present NUMERIC subject claims:
+az ad app federated-credential create --id $GH_APP --parameters '{
+  "name":"github-main-branch",
+  "issuer":"https://token.actions.githubusercontent.com",
+  "subject":"repo:JepStar990@142395130/arachne@1505683506:ref:refs/heads/main",
+  "audiences":["api://AzureADTokenExchange"]}'
+az ad app federated-credential create --id $GH_APP --parameters '{
+  "name":"github-pull-request",
+  "issuer":"https://token.actions.githubusercontent.com",
+  "subject":"repo:JepStar990@142395130/arachne@1505683506:pull_request",
+  "audiences":["api://AzureADTokenExchange"]}'
+```
+
+## 5. Role assignments (RG-scoped only — never subscription-wide)
+
+```bash
+# GitHub principal: management on both RGs + terraform state on control
+az role assignment create --assignee $GH_SP --role Contributor \
+  --scope /subscriptions/SUBSCRIPTION_ID/resourceGroups/rg-arachne-control
+az role assignment create --assignee $GH_SP --role Contributor \
+  --scope /subscriptions/SUBSCRIPTION_ID/resourceGroups/rg-arachne-data
+az role assignment create --assignee $GH_SP --role "Storage Blob Data Contributor" \
+  --scope .../resourceGroups/rg-arachne-control/providers/Microsoft.Storage/storageAccounts/arachnectl<SFX>
+
+# Operator: data-plane read on the data account (portal browsing), state
+# access on control
+az role assignment create --assignee $(az ad signed-in-user show -o tsv --query id) \
+  --role "Storage Blob Data Contributor" --scope .../arachnectl<SFX>
+az role assignment create --assignee $(az ad signed-in-user show -o tsv --query id) \
+  --role "Storage Blob Data Reader" --scope .../arachnedata<SFX>
+
+# Temporary, for the local bootstrap apply only — REMOVE after:
+az role assignment create --assignee $UP_SP --role Contributor \
+  --scope /subscriptions/SUBSCRIPTION_ID/resourceGroups/rg-arachne-control
+```
+
+## 6. Bootstrap apply + state migration
 
 ```bash
 cd infrastructure/terraform/bootstrap
-cp terraform.tfvars.example terraform.tfvars   # fill in real values
-terraform init
-terraform plan     # review: 1 RG + 1 storage account + 1 container
-terraform apply
-```
-
-## 5. Migrate the bootstrap state into the control account
-
-```bash
-cd infrastructure/terraform/bootstrap
+cp terraform.tfvars.example terraform.tfvars   # real values; pfx path + password
+terraform init && terraform plan && terraform apply
 terraform init -migrate-state \
   -backend-config="resource_group_name=rg-arachne-control" \
-  -backend-config="storage_account_name=arachnectl<SUFFIX>" \
+  -backend-config="storage_account_name=arachnectl<SFX>" \
   -backend-config="container_name=tfstate" \
   -backend-config="key=bootstrap.tfstate"
+# REMOVE the uploader SP's temporary Contributor now (ADR-006).
 ```
 
-## 6. Configure GitHub
+## 7. Prod environment
 
-Repo → Settings → Secrets and variables → Actions:
-- **Secrets:** `AZURE_CLIENT_ID` (github app client id), `AZURE_TENANT_ID`,
-  `AZURE_SUBSCRIPTION_ID`.
-- **Variables:** `TF_CONTROL_RG`, `TF_CONTROL_ACCOUNT`, `TF_DATA_ACCOUNT`,
-  `TF_UPLOADER_PRINCIPAL` (uploader object id), `TF_GITHUB_PRINCIPAL`
-  (github app object id).
+```bash
+cd ../environments/prod
+cp terraform.tfvars.example terraform.tfvars
+terraform init -backend-config=... -backend-config=... -backend-config="container_name=tfstate" \
+  -backend-config="key=prod.tfstate"
+terraform plan && terraform apply    # or dispatch terraform-apply in CI
+```
 
-## 7. Remove the temporary Contributor role
-
-The uploader identity must never hold management-plane Contributor beyond the
-bootstrap — its standing permission is the custom no-delete data role only
-(applied by the prod environment).
-
-The prod environment itself is applied via `terraform-apply` (workflow
-dispatch) — the Phase 5 cost gate must be passed first.
+CI needs repo secrets (`AZURE_CLIENT_ID/TENANT_ID/SUBSCRIPTION_ID`,
+`DATA_ACCOUNT_NAME`) and variables (`TF_CONTROL_RG`, `TF_CONTROL_ACCOUNT`,
+`TF_DATA_ACCOUNT`, `TF_LOCATION`, `TF_UPLOADER_PRINCIPAL`,
+`TF_GITHUB_PRINCIPAL`). ~5-minute RBAC propagation delay — expect it.

@@ -12,13 +12,15 @@ import asyncio
 import contextlib
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 from arachne import __version__
+from arachne.config.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
-def _fail(message: str) -> None:
+def _fail(message: str) -> NoReturn:
     print(f"error: {message}", file=sys.stderr)
     raise SystemExit(1)
 
@@ -238,8 +240,109 @@ def cmd_compact_manifests(_: argparse.Namespace) -> None:
     _fail("compact-manifests lands in Phase 3")
 
 
-def cmd_backup_db(_: argparse.Namespace) -> None:
-    _fail("backup-db lands in Phase 6 (control container does not exist before Azure approval)")
+def cmd_backup_db(args: argparse.Namespace) -> None:
+    """Control-plane backup (ADR-009): pg_dump excluding raw_pages (the
+    archive already holds those bytes) into control/backups/, uploaded with
+    the uploader identity.
+
+    --pre-migration is the ONE-TIME baseline INCLUDING raw_pages (~20 GB on
+    this box): it streams to Azure via the operator's az CLI session instead
+    of RAM, and is retained until the initial backfill is reconciled and a
+    restoration exercise passes."""
+    import os
+    import subprocess
+    import tempfile
+    from datetime import UTC, datetime
+    from urllib.parse import urlsplit
+
+    from arachne.config.settings import Settings
+    from arachne.storage.azure import BlobStorageClient
+
+    settings = Settings()
+    parts = urlsplit(settings.database_url)
+    dsn = f"postgresql://{parts.netloc}{parts.path}"
+
+    with tempfile.NamedTemporaryFile(suffix=".dump", delete=False) as handle:
+        target = handle.name
+    try:
+        env = dict(os.environ)
+        if settings.pg_lib_path:
+            env["LD_LIBRARY_PATH"] = settings.pg_lib_path
+        command = [
+            settings.pg_dump_path,
+            "--format=custom",
+            "--no-owner",
+            "--no-acl",
+        ]
+        if not _flag(args, "pre-migration"):
+            command.append("--exclude-table=raw_pages")
+        command += ["--dbname", dsn, "--file", target]
+        subprocess.run(command, check=True, env=env, capture_output=True)
+
+        if _flag(args, "pre-migration"):
+            # Streams from disk with the UPLOADER identity (which holds the
+            # create/write data role). The operator session only has Blob Data
+            # READER on the data account, so az CLI uploads get 403.
+            asyncio.run(_stream_premigration(settings, target))
+            print("backed up: control/backups/pre-migration.dump (streamed)")
+            return
+
+        with open(target, "rb") as dump:
+            data = dump.read()
+
+        async def run() -> None:
+            storage = BlobStorageClient(settings)
+            try:
+                name = f"{datetime.now(UTC).date().isoformat()}.dump"
+                await storage.write_blob(
+                    settings.container_control,
+                    f"backups/{name}",
+                    data,
+                    content_type="application/octet-stream",
+                )
+                print(f"backed up: control/backups/{name} ({len(data)} bytes)")
+            finally:
+                await storage.close()
+
+        asyncio.run(run())
+    finally:
+        os.unlink(target)
+
+
+async def _stream_premigration(settings: Settings, path: str) -> None:
+    """Stream the ~20 GB baseline dump to Azure with the uploader identity —
+    the sync SDK runs in a worker thread, reading the file in chunks so the
+    dump is never materialized in RAM."""
+
+    def _upload() -> None:
+        from azure.identity import CertificateCredential
+        from azure.storage.blob import BlobServiceClient
+
+        credential = CertificateCredential(
+            tenant_id=settings.tenant_id or "",
+            client_id=settings.client_id or "",
+            certificate_path=str(settings.cert_path) if settings.cert_path else "",
+        )
+        service = BlobServiceClient(
+            account_url=settings.account_url or "", credential=credential
+        )
+        try:
+            blob = service.get_blob_client(
+                container=settings.container_control,
+                blob="backups/pre-migration.dump",
+            )
+            with open(path, "rb") as dump:
+                blob.upload_blob(
+                    dump,
+                    overwrite=False,
+                    max_concurrency=2,
+                    content_type="application/octet-stream",
+                )
+        finally:
+            service.close()
+            credential.close()
+
+    await asyncio.to_thread(_upload)
 
 
 def cmd_prune(_: argparse.Namespace) -> None:
@@ -300,6 +403,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_backup = sub.add_parser(
         "backup-db", help="pg_dump the control plane into the control container"
+    )
+    p_backup.add_argument(
+        "--pre-migration", action="store_true", help="full dump including raw_pages"
     )
     p_backup.set_defaults(func=cmd_backup_db)
 
