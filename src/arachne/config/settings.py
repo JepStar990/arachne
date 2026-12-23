@@ -50,3 +50,8 @@ class Settings(BaseSettings):
 
     # External heartbeat cadence (ADR-009).
     heartbeat_interval_s: int = 300
+
+    # Fast-fail network bounds for storage calls: a hung connection must not
+    # wedge the uploader or the daily reconcile (issue #5).
+    storage_connection_timeout_s: int = 20
+    storage_read_timeout_s: int = 60

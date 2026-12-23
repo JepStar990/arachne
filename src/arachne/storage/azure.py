@@ -40,6 +40,8 @@ class BlobStorageClient:
             self._service: BlobServiceClient = BlobServiceClient.from_connection_string(
                 settings.azurite_connection_string,
                 api_version=AZURITE_API_VERSION,
+                connection_timeout=settings.storage_connection_timeout_s,
+                read_timeout=settings.storage_read_timeout_s,
             )
         elif (
             settings.account_url
@@ -54,7 +56,10 @@ class BlobStorageClient:
             )
             self._credential = credential
             self._service = BlobServiceClient(
-                account_url=settings.account_url, credential=credential
+                account_url=settings.account_url,
+                credential=credential,
+                connection_timeout=settings.storage_connection_timeout_s,
+                read_timeout=settings.storage_read_timeout_s,
             )
         else:
             raise ConfigError(
