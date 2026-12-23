@@ -356,6 +356,27 @@ async def _heartbeat(storage: StorageClient, settings: Settings, worker: str) ->
     )
 
 
+async def _heartbeat_if_due(
+    storage: StorageClient,
+    settings: Settings,
+    worker: str,
+    last_heartbeat: float,
+) -> float:
+    """Write a heartbeat once the cadence has elapsed (ADR-009).
+
+    Never raises: the heartbeat is monitoring plumbing, not the pipeline, so
+    a transient storage error must not kill the uploader loop (issue #6).
+    The external check flags the staleness that follows.
+    """
+    if monotonic() - last_heartbeat <= settings.heartbeat_interval_s:
+        return last_heartbeat
+    try:
+        await _heartbeat(storage, settings, worker)
+    except Exception:
+        log.warning("heartbeat.failed", worker=worker)
+    return monotonic()
+
+
 async def run_uploader(
     settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
@@ -387,6 +408,11 @@ async def run_uploader(
                     batch_size=settings.batch_size,
                 )
             if not rows:
+                # An idle queue must not stop the heartbeat (issue #6):
+                # the external check reads staleness as a server outage.
+                last_heartbeat = await _heartbeat_if_due(
+                    storage, settings, worker, last_heartbeat
+                )
                 await asyncio.sleep(settings.poll_interval_s)
                 continue
 
@@ -406,8 +432,8 @@ async def run_uploader(
             await asyncio.gather(*(one(row) for row in rows))
             await manifest.flush()
 
-            if monotonic() - last_heartbeat > settings.heartbeat_interval_s:
-                await _heartbeat(storage, settings, worker)
-                last_heartbeat = monotonic()
+            last_heartbeat = await _heartbeat_if_due(
+                storage, settings, worker, last_heartbeat
+            )
     finally:
         await manifest.compact()

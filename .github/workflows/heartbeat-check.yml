@@ -31,13 +31,16 @@ jobs:
         run: |
           set -euo pipefail
           # Latest heartbeat blob's last-modified must be within 15 minutes.
+          # Do not swallow az errors here: a failing query must be visible,
+          # not read as "no heartbeat blobs" (issue #6).
           now=$(date -u +%s)
           modified=$(az storage blob list \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
             --container-name control \
             --prefix heartbeat/ \
             --auth-mode login \
-            --query "max_by([].properties.lastModified, &properties.lastModified)" \
-            -o tsv 2>/dev/null | head -c 20 || true)
+            --query "max_by([], &properties.lastModified).properties.lastModified" \
+            -o tsv | head -c 20)
           if [ -z "$modified" ]; then
             echo "::error::No heartbeat blobs found in control/heartbeat/"
             exit 1
