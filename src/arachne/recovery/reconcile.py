@@ -9,6 +9,11 @@
 
 The daily run detects missing records in both directions; nothing is silently
 "fixed" — drift is reported and only --rebuild inserts.
+
+One archive listing serves both directional scans. Every committed path is
+under raw/ (build_raw_path), so (b) is the set difference between committed
+paths and listed names — not a serial get_properties round-trip per row,
+which stopped scaling past ~300k committed rows (issue #5).
 """
 
 from __future__ import annotations
@@ -58,7 +63,11 @@ async def run_reconcile(
         )
         enqueued = await enqueue_missing(session) if enqueue and missing else 0
 
-        # (b) DB-first: every COMMITTED row must have its object present.
+    # The archive listing drives both (b) and (c); see module docstring.
+    report = await reconstruct(storage, container_raw)
+    archive_paths = {entry.storage_path for entry in report.entries}
+
+    async with session_factory() as session:
         committed_paths = [
             row[0]
             for row in (
@@ -70,21 +79,6 @@ async def run_reconcile(
                 )
             ).all()
         ]
-    missing_blobs: list[str] = []
-    for path in committed_paths:
-        try:
-            await storage.get_properties(container_raw, path)
-        except Exception:
-            missing_blobs.append(path)
-
-    # (c) blob-first: archive objects with no matching outbox row.
-    report = await reconstruct(storage, container_raw)
-    blob_keys: set[tuple[int, int]] = {
-        (e.metadata.raw_pages_id, e.metadata.revision)
-        for e in report.entries
-        if e.metadata is not None and not e.issues
-    }
-    async with session_factory() as session:
         known = {
             (row[0], row[1])
             for row in (
@@ -93,6 +87,16 @@ async def run_reconcile(
                 )
             ).all()
         }
+
+    # (b) DB-first: every COMMITTED row must have its object present.
+    missing_blobs = [path for path in committed_paths if path not in archive_paths]
+
+    # (c) blob-first: archive objects with no matching outbox row.
+    blob_keys: set[tuple[int, int]] = {
+        (e.metadata.raw_pages_id, e.metadata.revision)
+        for e in report.entries
+        if e.metadata is not None and not e.issues
+    }
     missing_keys = blob_keys - known
     rebuilt = {"inserted": 0, "pending_for_reverify": 0, "incomplete_flagged": 0}
     if rebuild and missing_keys:

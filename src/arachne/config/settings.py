@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     # External heartbeat cadence (ADR-009).
     heartbeat_interval_s: int = 300
 
+    # Fast-fail network bounds for storage calls: a hung connection must not
+    # wedge the uploader or the daily reconcile (issue #5).
+    storage_connection_timeout_s: int = 20
+    storage_read_timeout_s: int = 60
+
     # pg_dump for the control-plane backup (ADR-009). This box runs Postgres
     # from extracted packages; the binary needs its lib dir on LD_LIBRARY_PATH.
     pg_dump_path: str = "pg_dump"
