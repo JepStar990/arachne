@@ -92,9 +92,16 @@ class ReconstructionReport:
 async def reconstruct(
     storage: StorageClient, container: str, prefix: str = "raw/"
 ) -> ReconstructionReport:
-    """List every object under ``prefix`` with its metadata and validate it."""
+    """List every object under ``prefix`` with its metadata and validate it.
+
+    ADLS Gen2 hierarchical namespaces create ``hdi_isfolder`` marker blobs for
+    directories — those are namespace plumbing, not archive objects, and are
+    skipped so they never pollute the catalogue.
+    """
     entries: list[CatalogueEntry] = []
     async for info in storage.list_blobs(container, prefix):
+        if info.metadata.get("hdi_isfolder") == "true":
+            continue
         parsed: MetadataParseResult = parse_blob_metadata(info.metadata)
         entries.append(
             CatalogueEntry(

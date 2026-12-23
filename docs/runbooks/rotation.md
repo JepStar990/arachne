@@ -11,17 +11,31 @@ new, verify, remove old. Zero downtime.
 
    ```bash
    openssl req -x509 -newkey rsa:2048 \
-     -keyout ~/certs/arachne-uploader-NEXT.pem \
+     -keyout ~/certs/arachne-uploader-key-NEXT.pem \
      -out ~/certs/arachne-uploader-NEXT.cer -days 730 -nodes \
      -subj "/CN=arachne-uploader-local"
-   chmod 600 ~/certs/arachne-uploader-NEXT.pem
+   # azure-identity wants cert+key in ONE pem:
+   cat ~/certs/arachne-uploader-NEXT.cer ~/certs/arachne-uploader-key-NEXT.pem \
+     > ~/certs/arachne-uploader-NEXT.pem
+   chmod 600 ~/certs/arachne-uploader-key-NEXT.pem ~/certs/arachne-uploader-NEXT.pem
+   # azurerm wants a pfx (only needed if terraform runs locally):
+   openssl pkcs12 -export -out ~/certs/arachne-uploader-NEXT.pfx \
+     -inkey ~/certs/arachne-uploader-key-NEXT.pem -in ~/certs/arachne-uploader-NEXT.cer \
+     -passout pass:arachne-local
    ```
 
-2. Portal: arachne-uploader-local → Certificates & secrets → Upload
-   certificate → the NEW `.cer`. Both certs are now valid.
+2. Register the NEW cert via az CLI (the CLI flow replaces the portal;
+   `--cert` takes a base64-DER file — see bootstrap.md):
 
-3. Point the uploader at the new cert: set `ARACHNE_CERT_PATH` to the new PEM
-   in the systemd unit, then:
+   ```bash
+   python3 -c "import base64; from cryptography import x509; from cryptography.hazmat.primitives.serialization import Encoding; cert=x509.load_pem_x509_certificate(open('/home/ryomen/certs/arachne-uploader-NEXT.cer','rb').read()); open('/tmp/next.b64','w').write(base64.standard_b64encode(cert.public_bytes(Encoding.DER)).decode())"
+   az ad app credential reset --id <uploader-client-id> --append --cert @/tmp/next.b64
+   ```
+   Both certs are now valid.
+
+3. Point the uploader at the new cert: set `ARACHNE_CERT_PATH` to
+   `~/certs/arachne-uploader-NEXT.pem` in
+   `~/.config/systemd/user/arachne-uploader.service`, then:
 
    ```bash
    systemctl --user daemon-reload

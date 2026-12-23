@@ -1,0 +1,20 @@
+[Unit]
+Description=Arachne raw archive uploader
+Requires=spiderforge-postgres.service
+After=spiderforge-postgres.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ryomen/arachne
+Environment=PATH=/home/ryomen/.local/bin:/home/ryomen/bin:/usr/local/bin:/usr/bin:/bin
+# Set at deploy time on the box (placeholders here):
+Environment=ARACHNE_ACCOUNT_URL=<account-url>
+Environment=ARACHNE_TENANT_ID=<tenant-id>
+Environment=ARACHNE_CLIENT_ID=<uploader-client-id>
+Environment=ARACHNE_CERT_PATH=/home/ryomen/certs/arachne-uploader.pem
+ExecStart=/home/ryomen/.local/bin/uv run arachne upload
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -50,3 +50,8 @@ class Settings(BaseSettings):
 
     # External heartbeat cadence (ADR-009).
     heartbeat_interval_s: int = 300
+
+    # pg_dump for the control-plane backup (ADR-009). This box runs Postgres
+    # from extracted packages; the binary needs its lib dir on LD_LIBRARY_PATH.
+    pg_dump_path: str = "pg_dump"
+    pg_lib_path: str | None = None
