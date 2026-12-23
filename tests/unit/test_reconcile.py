@@ -12,13 +12,13 @@ from uuid import uuid4
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from tests.conftest import raw_page_kwargs
 
-from arachne.contracts.metadata import build_blob_metadata
 from arachne.config.settings import Settings
+from arachne.contracts.metadata import build_blob_metadata
 from arachne.outbox.models import IngestionOutboxRow
 from arachne.recovery.reconcile import run_reconcile
 from arachne.storage.fake import FakeStorageClient
-from tests.conftest import raw_page_kwargs
 
 
 async def _seed_raw_page(session, *, url: str) -> IngestionOutboxRow:
