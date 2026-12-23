@@ -14,6 +14,13 @@ One archive listing serves both directional scans. Every committed path is
 under raw/ (build_raw_path), so (b) is the set difference between committed
 paths and listed names — not a serial get_properties round-trip per row,
 which stopped scaling past ~300k committed rows (issue #5).
+
+The DB snapshots come BEFORE the listing (issue #9): the uploader commits
+concurrently with the daily scan, and a row committed during the listing
+window has its blob uploaded after the snapshot — reading it back later as
+a missing blob would be a false never-delete alarm. The blob-first key set
+is read before AND after the listing and unioned, so mid-listing commits
+never read as orphans either.
 """
 
 from __future__ import annotations
@@ -49,6 +56,9 @@ async def run_reconcile(
     enqueue: bool = True,
     rebuild: bool = False,
 ) -> ReconciliationReport:
+    # DB snapshots BEFORE the listing: a row committed while the listing
+    # runs is not checked at all (its blob landed before its commit, so any
+    # row committed before this snapshot is guaranteed to be in the listing).
     async with session_factory() as session:
         # (a) complete anti-join
         missing = int(
@@ -62,12 +72,6 @@ async def run_reconcile(
             ).scalar_one()
         )
         enqueued = await enqueue_missing(session) if enqueue and missing else 0
-
-    # The archive listing drives both (b) and (c); see module docstring.
-    report = await reconstruct(storage, container_raw)
-    archive_paths = {entry.storage_path for entry in report.entries}
-
-    async with session_factory() as session:
         committed_paths = [
             row[0]
             for row in (
@@ -79,7 +83,7 @@ async def run_reconcile(
                 )
             ).all()
         ]
-        known = {
+        known_pre = {
             (row[0], row[1])
             for row in (
                 await session.execute(
@@ -87,6 +91,23 @@ async def run_reconcile(
                 )
             ).all()
         }
+
+    # The archive listing drives both (b) and (c); see module docstring.
+    report = await reconstruct(storage, container_raw)
+    archive_paths = {entry.storage_path for entry in report.entries}
+
+    # Union with a post-listing snapshot so mid-listing commits never read
+    # as orphan blobs in (c).
+    async with session_factory() as session:
+        known_post = {
+            (row[0], row[1])
+            for row in (
+                await session.execute(
+                    text("SELECT raw_pages_id, revision FROM ingestion_outbox")
+                )
+            ).all()
+        }
+    known = known_pre | known_post
 
     # (b) DB-first: every COMMITTED row must have its object present.
     missing_blobs = [path for path in committed_paths if path not in archive_paths]
