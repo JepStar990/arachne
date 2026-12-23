@@ -3,6 +3,8 @@ heartbeat must never kill the uploader loop (issue #6)."""
 
 from __future__ import annotations
 
+from time import monotonic
+
 from arachne.config.settings import Settings
 from arachne.ingest.uploader import _heartbeat_if_due
 from arachne.storage.fake import FakeStorageClient
@@ -23,8 +25,10 @@ async def test_heartbeat_respects_cadence(
 
     fake_storage.write_blob = counting
 
-    # First call: the interval has elapsed since the zero epoch, so it writes.
-    last = await _heartbeat_if_due(fake_storage, settings, "worker-a", 0.0)
+    # Anchor on the current monotonic clock: on a freshly booted runner it
+    # is near zero, so a zero epoch would still be inside the first interval.
+    epoch = monotonic() - settings.heartbeat_interval_s - 1
+    last = await _heartbeat_if_due(fake_storage, settings, "worker-a", epoch)
     assert writes == 1
 
     # Within the interval: no second write.
@@ -52,5 +56,6 @@ async def test_heartbeat_failure_does_not_raise(
     fake_storage.write_blob = boom
 
     # Must not raise, and must advance the clock so the next cycle retries.
-    last = await _heartbeat_if_due(fake_storage, settings, "worker-b", 0.0)
-    assert last > 0.0
+    epoch = monotonic() - settings.heartbeat_interval_s - 1
+    last = await _heartbeat_if_due(fake_storage, settings, "worker-b", epoch)
+    assert last > epoch
