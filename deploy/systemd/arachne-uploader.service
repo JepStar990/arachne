@@ -13,6 +13,12 @@ Environment=ARACHNE_TENANT_ID=<tenant-id>
 Environment=ARACHNE_CLIENT_ID=<uploader-client-id>
 Environment=ARACHNE_CERT_PATH=/home/ryomen/certs/arachne-uploader.pem
 ExecStart=/home/ryomen/.local/bin/uv run arachne upload
+# Kept in sync with the live unit on the box (deploy lag fixed with #11):
+Environment=ARACHNE_UPLOADER_CONCURRENCY=4
+# ADR-014: the guard reads the spiderforge retention pair from this
+# process env; days>0 requires the outbox-aware mode.
+Environment=SPIDERFORGE_RAW_RETENTION_DAYS=7
+Environment=SPIDERFORGE_RAW_RETENTION_MODE=outbox_aware
 Restart=always
 RestartSec=5
 
