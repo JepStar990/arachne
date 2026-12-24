@@ -10,8 +10,9 @@ Invariants enforced here:
   metadata BEFORE the DB row commits.
 - Every transition is owner-conditional: a worker whose lease was reaped or
   taken over is a no-op.
-- The startup guard refuses to run while spiderforge raw retention is enabled
-  (spiderforge deletes by fetched_at with no outbox awareness).
+- The startup guard accepts spiderforge raw retention only in the
+  outbox-aware mode (ADR-014): days>0 without the mode flag still refuses
+  to start, since blind fetched_at deletes would destroy un-archived pages.
 """
 
 from __future__ import annotations
@@ -53,6 +54,8 @@ log = get_logger("uploader")
 
 MANIFEST_SCHEMA_VERSION = "1"
 RETENTION_GUARD_ENV = "SPIDERFORGE_RAW_RETENTION_DAYS"
+RETENTION_MODE_ENV = "SPIDERFORGE_RAW_RETENTION_MODE"
+OUTBOX_AWARE_MODE = "outbox_aware"
 
 # spiderforge's raw_pages, reflected (not owned) by arachne — read-only.
 _raw_pages_table = Table(
@@ -70,22 +73,33 @@ _raw_pages_table = Table(
 )
 
 
-def assert_retention_disabled() -> None:
-    """ADR-003 startup guard: spiderforge's raw_retention_days must stay 0
-    while arachne is live — its scheduler deletes raw pages with no outbox
-    awareness, which would silently destroy un-uploaded data."""
+def assert_retention_safe() -> None:
+    """ADR-014 startup guard: spiderforge raw retention may run while
+    arachne is live only when it is outbox-aware — deleting solely pages
+    whose outbox row is COMMITTED. The env pair is the contract (arachne
+    cannot inspect spiderforge's code version); days>0 without the mode
+    still means blind deletes, so it refuses to start."""
     value = os.environ.get(RETENTION_GUARD_ENV)
-    if value not in (None, "", "0"):
-        raise RuntimeError(
-            f"refusing to start: {RETENTION_GUARD_ENV}={value!r} — spiderforge may "
-            "delete raw pages before they are archived; set it to 0 while arachne runs"
+    if value in (None, "", "0"):
+        if value is None:
+            log.warning(
+                "retention.guard.unverified",
+                message=f"{RETENTION_GUARD_ENV} is not set; spiderforge default is 0 — "
+                "verify it stays disabled",
+            )
+        return
+    if os.environ.get(RETENTION_MODE_ENV) == OUTBOX_AWARE_MODE:
+        log.info(
+            "retention.guard.passed",
+            mode=OUTBOX_AWARE_MODE,
+            days=value,
         )
-    if value is None:
-        log.warning(
-            "retention.guard.unverified",
-            message=f"{RETENTION_GUARD_ENV} is not set; spiderforge default is 0 — "
-            "verify it stays disabled",
-        )
+        return
+    raise RuntimeError(
+        f"refusing to start: {RETENTION_GUARD_ENV}={value!r} requires "
+        f"{RETENTION_MODE_ENV}={OUTBOX_AWARE_MODE!r} — unguarded spiderforge "
+        "retention would delete raw pages before they are archived"
+    )
 
 
 def build_raw_path(source: str, entity: str, captured_at: datetime, record_id: UUID) -> str:
@@ -383,7 +397,7 @@ async def run_uploader(
     storage: StorageClient,
 ) -> None:
     """The uploader loop: reap, catch up, claim, process, manifest, heartbeat."""
-    assert_retention_disabled()
+    assert_retention_safe()
     worker = f"{socket.gethostname()}-{os.getpid()}-{uuid4().hex[:6]}"
     upload_run_id = uuid4()
     manifest = ManifestWriter(
