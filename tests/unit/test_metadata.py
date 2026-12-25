@@ -176,3 +176,13 @@ def test_unknown_encoding_marker_reported() -> None:
     assert parsed.record is not None
     assert parsed.record.source_url == "https://x.test/some%20url"  # kept raw
     assert any("source_url_encoding" in issue for issue in parsed.issues)
+
+
+def test_marker_without_source_url_does_not_crash() -> None:
+    # ADR-013: malformed metadata is reported, never crash-inducing.
+    raw = _metadata_with_url("https://x.test/some%20url")
+    raw["source_url_encoding"] = "percent"
+    del raw["source_url"]
+    parsed = parse_blob_metadata(raw)
+    assert not parsed.complete
+    assert parsed.record is None

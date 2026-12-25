@@ -178,7 +178,10 @@ def parse_blob_metadata(raw: dict[str, str]) -> MetadataParseResult:
             issues.append(f"unknown source_url_encoding: {value!r}")
         coerced[key] = value
 
-    if coerced.get("source_url_encoding") == URL_PERCENT_ENCODING:
+    if (
+        coerced.get("source_url_encoding") == URL_PERCENT_ENCODING
+        and "source_url" in coerced
+    ):
         # Issue #13: encoded on write because Azure metadata must be ASCII;
         # unquote returns the exact original URL (quote/unquote round-trip).
         coerced["source_url"] = unquote(coerced["source_url"])
