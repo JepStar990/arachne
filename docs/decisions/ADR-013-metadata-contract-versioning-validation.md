@@ -21,3 +21,22 @@ The metadata contract is a first-class, versioned interface:
 - Recovery tooling decodes any historical blob it may meet, or says exactly why it cannot.
 - The same schema validates both the blob metadata and the manifest record shape (one contract, two carriers).
 - Field names are API: renames require a version bump, not an edit.
+
+## Amendment 2026-12-25 (issue #13)
+
+Azure rejects metadata values containing non-ASCII characters (they are
+HTTP headers). `source_url` is the only field that legitimately carries
+unicode (feed and sitemap URLs with accented slugs). Within `v1`, an
+optional marker key was added instead of a version bump — old parsers
+must still read new blobs, and new parsers must still read 470k+ legacy
+blobs:
+
+- On write: a non-ASCII `source_url` is percent-encoded (UTF-8,
+  `quote(safe="")`) and `source_url_encoding=percent` is set. Pure-ASCII
+  URLs are emitted untouched — legacy blobs stay byte-identical on the
+  verified re-stamp.
+- On read: the marker triggers `unquote` — an exact round-trip. A missing
+  marker means a legacy (or ASCII) value: never decoded, since legacy
+  URLs legitimately contain literal `%XX`.
+- An unknown marker value is reported as an issue and the URL kept raw.
+
