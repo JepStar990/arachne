@@ -14,12 +14,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import quote, unquote
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 METADATA_VERSION = "1"
 SCRAPER_VERSION_UNVERIFIED = "unverified"
+
+#: Value of ``source_url_encoding``: the URL was percent-encoded (UTF-8)
+#: because Azure blob metadata values are HTTP headers and must be ASCII.
+URL_PERCENT_ENCODING = "percent"
 
 #: Entity values (ADR-004 path scheme; mapping defined in arachne.ingest.entity).
 ENTITIES = ("html", "json", "feed", "xml", "other")
@@ -34,6 +39,7 @@ _KNOWN_KEYS = {
     "source",
     "entity",
     "source_url",
+    "source_url_encoding",
     "captured_at",
     "created_at_db",
     "payload_sha256",
@@ -75,7 +81,19 @@ class RecoveryMetadata(BaseModel):
     verified: bool
 
     def to_blob_metadata(self, *, blob_size: int) -> dict[str, str]:
-        """Render as Azure blob metadata (all-string values, 8 KiB-safe)."""
+        """Render as Azure blob metadata (all-string values, 8 KiB-safe).
+
+        Azure metadata values are HTTP headers and must be ASCII (issue
+        #13): a non-ASCII ``source_url`` is percent-encoded (UTF-8) and the
+        marker ``source_url_encoding=percent`` set, so the parse side can
+        decode it back exactly. Pure-ASCII URLs are emitted untouched —
+        existing blobs stay byte-identical on the verified re-stamp.
+        """
+        source_url = self.source_url
+        source_url_encoding: str | None = None
+        if not source_url.isascii():
+            source_url = quote(source_url, safe="")
+            source_url_encoding = URL_PERCENT_ENCODING
         values: dict[str, str | None] = {
             "metadata_version": self.metadata_version,
             "record_id": str(self.record_id),
@@ -85,7 +103,8 @@ class RecoveryMetadata(BaseModel):
             "upload_run_id": str(self.upload_run_id) if self.upload_run_id else None,
             "source": self.source,
             "entity": self.entity,
-            "source_url": self.source_url,
+            "source_url": source_url,
+            "source_url_encoding": source_url_encoding,
             "captured_at": _iso(self.captured_at),
             "created_at_db": _iso(self.created_at_db),
             "payload_sha256": self.payload_sha256,
@@ -155,7 +174,15 @@ def parse_blob_metadata(raw: dict[str, str]) -> MetadataParseResult:
             issues.append(f"idempotency_key wrong length: {len(value)}")
         if key == "payload_sha256" and len(value) != 64:
             issues.append(f"payload_sha256 wrong length: {len(value)}")
+        if key == "source_url_encoding" and value != URL_PERCENT_ENCODING:
+            issues.append(f"unknown source_url_encoding: {value!r}")
         coerced[key] = value
+
+    if coerced.get("source_url_encoding") == URL_PERCENT_ENCODING:
+        # Issue #13: encoded on write because Azure metadata must be ASCII;
+        # unquote returns the exact original URL (quote/unquote round-trip).
+        coerced["source_url"] = unquote(coerced["source_url"])
+    coerced.pop("source_url_encoding", None)
 
     record: RecoveryMetadata | None = None
     try:

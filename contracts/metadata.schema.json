@@ -30,6 +30,11 @@
     "source": { "type": "string", "minLength": 1, "maxLength": 64 },
     "entity": { "type": "string", "enum": ["html", "json", "feed", "xml", "other"] },
     "source_url": { "type": "string", "minLength": 1, "maxLength": 2048 },
+    "source_url_encoding": {
+      "type": ["string", "null"],
+      "enum": ["percent", null],
+      "description": "Set to 'percent' when source_url was percent-encoded (UTF-8) because Azure metadata values must be ASCII (issue #13). Absent on legacy/ASCII blobs."
+    },
     "captured_at": { "type": "string", "format": "date-time" },
     "created_at_db": { "type": "string", "format": "date-time" },
     "payload_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
