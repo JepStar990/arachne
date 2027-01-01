@@ -24,3 +24,13 @@ Why delete-after-35d for backups and not "keep newest N": Azure lifecycle rules 
 - Archive-tier objects need rehydration before reads — a real recovery dependency with its own runbook (docs/runbooks/archive-rehydration.md).
 - Early-delete penalties do not apply: objects only leave tiers via lifecycle progression, never early.
 - Locking (`CanNotDelete`) and the no-delete data-plane role (ADR-006) back the policy; the policy itself is the budget instrument.
+
+## Amendment 2027-01-01 (cost review)
+
+The tier-down chain (hot → cool 30d → cold 90d → archive 180d) is **superseded**: `raw/`, `quarantine/`, and `manifests/compacted/` stay **Hot indefinitely**.
+
+Evidence: the December 2026 bill was 82% Hot write operations (the creates) with capacity at $0.27 for ~20GB. Each tier transition bills as a write operation at the destination tier's rate, and cooler tiers have higher per-op rates (North Europe per 10k writes: hot $0.065, cool $0.10, cold $0.18, archive $0.11). On the ~1.06M existing blobs the chain would have cost ~$41 of transition ops over six months — several times the upload cost — to save ~$0.4/month of capacity. Payback per GB was ~4–5 years; at this corpus size the policy was a net loss.
+
+Reversible by a future ADR: revisit when capacity cost becomes material (rough heuristic: >200GB corpus, or a cost review shows otherwise). The `control/backups/` delete-after-35d rule and the never-delete guarantee are unchanged.
+
+Consequences: `docs/runbooks/archive-rehydration.md` is dormant while no objects are tiered. The lifecycle module now holds only the backups rotation rule.
