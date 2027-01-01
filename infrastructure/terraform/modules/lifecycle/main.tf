@@ -1,8 +1,14 @@
-# Storage lifecycle policy (ADR-005): tier down, never delete — with two
-# documented exceptions:
-#   - control/backups/      delete after 35 days (regenerated nightly)
-#   - manifests/active/     excluded from tiering (append blobs cannot tier
-#                           to cold/archive; they stay hot, small, disposable)
+# Storage lifecycle policy (ADR-005): never delete raw data.
+#
+# Tier-down (hot → cool → cold → archive) was REMOVED 2027-01-01 — ADR-005
+# amendment: transaction costs dominate at this corpus size. The chain billed
+# as write operations at each destination tier's (higher) rate, several times
+# the upload cost, to save cents of capacity per month. Everything stays Hot
+# until a cost review says otherwise.
+#
+# One documented deletion exception:
+#   - control/backups/      delete after 35 days (regenerated nightly;
+#                           superseded, not lost — ADR-005/009)
 
 variable "storage_account_id" {
   type = string
@@ -11,55 +17,7 @@ variable "storage_account_id" {
 resource "azurerm_storage_management_policy" "never_delete" {
   storage_account_id = var.storage_account_id
 
-  rule {
-    name    = "raw-tier-down"
-    enabled = true
-    filters {
-      blob_types   = ["blockBlob"]
-      prefix_match = ["raw/"]
-    }
-    actions {
-      base_blob {
-        tier_to_cool_after_days_since_modification_greater_than    = 30
-        tier_to_cold_after_days_since_modification_greater_than    = 90
-        tier_to_archive_after_days_since_modification_greater_than = 180
-      }
-    }
-  }
-
-  rule {
-    name    = "quarantine-tier-down"
-    enabled = true
-    filters {
-      blob_types   = ["blockBlob"]
-      prefix_match = ["quarantine/"]
-    }
-    actions {
-      base_blob {
-        tier_to_cool_after_days_since_modification_greater_than    = 30
-        tier_to_cold_after_days_since_modification_greater_than    = 90
-        tier_to_archive_after_days_since_modification_greater_than = 180
-      }
-    }
-  }
-
-  rule {
-    name    = "compacted-manifests-tier-down"
-    enabled = true
-    filters {
-      blob_types   = ["blockBlob"]
-      prefix_match = ["manifests/compacted/"]
-    }
-    actions {
-      base_blob {
-        tier_to_cool_after_days_since_modification_greater_than    = 30
-        tier_to_cold_after_days_since_modification_greater_than    = 90
-        tier_to_archive_after_days_since_modification_greater_than = 180
-      }
-    }
-  }
-
-  # Exception 1: nightly backups are superseded, not lost (ADR-005/009).
+  # Nightly backups are superseded, not lost (ADR-005/009).
   rule {
     name    = "backups-rotate-35d"
     enabled = true

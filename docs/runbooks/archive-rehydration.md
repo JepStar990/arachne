@@ -1,5 +1,9 @@
 # Runbook: Archive rehydration (ADR-005)
 
+> **Dormant since 2027-01-01** — tier-down was removed (ADR-005 amendment):
+> all blobs stay Hot. Keep this runbook for the day tiering is reintroduced
+> by a future ADR.
+
 Archive-tier blobs are not readable until rehydrated — this is a real
 recovery dependency, not an afterthought.
 
